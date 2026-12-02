@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Busylight3CX-Setup</AssemblyName>
+    <RootNamespace>Busylight3CX.Setup</RootNamespace>
+    <Version>1.0.0</Version>
+    <Company>Mercatus Finanz</Company>
+    <Product>Busylight 3CX</Product>
+    <Description>Installationsprogramm fuer die Anrufsignalisierung Busylight 3CX</Description>
+    <!-- Verwaltung des Rechners: ohne erhoehte Rechte koennen weder Programmdateien
+         nach "Programme" geschrieben noch fremde MSI-Pakete entfernt werden. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Wird von tools\build-installer.cmd erzeugt: die gepackte Anwendung als Anhang. -->
+    <EmbeddedResource Include="payload\Busylight3CX.exe.gz" Condition="Exists('payload\Busylight3CX.exe.gz')" />
+  </ItemGroup>
+
+</Project>

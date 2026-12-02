@@ -1,0 +1,22 @@
+Busylight 3CX
+Copyright 2026 Mercatus Finanz
+
+Dieses Programm steuert Kuando-Busylight-Geräte über USB/HID und liest den
+Anrufzustand über die TAPI-Schnittstelle des 3CX-Programms.
+
+Herkunft des Geräteprotokolls
+-----------------------------
+
+Der Aufbau der HID-Befehle für Kuando-Geräte (Rahmen mit sieben Schritten und
+Prüfsumme, Operationscodes, Ringtöne, Keepalive) wurde nach der freien
+Bibliothek "busylight" erstellt und nach C# übertragen:
+
+    busylight — https://github.com/JnyJny/busylight
+    Copyright 2022-2026 JnyJny
+    Lizenz: Apache License, Version 2.0
+
+Die Übertragung wurde gegen Referenzrahmen dieser Bibliothek byteweise geprüft
+(siehe src/Busylight3CX/KuandoFrames.cs und docs/befunde.md).
+
+Die TAPI-Anbindung (TAPI 2.2 über lineInitializeEx/lineGetMessage) wurde nach
+der Dokumentation von Microsoft erstellt.

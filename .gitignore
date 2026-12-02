@@ -1,0 +1,18 @@
+# Build-Ausgaben
+bin/
+obj/
+*.user
+
+# Wegwerf-Umgebung der Machbarkeitsprüfung
+.venv-spike/
+
+# Protokolle und Messdaten der Prüfung (enthalten Namen und Rufnummern)
+*.log
+*-log*.txt
+
+# Anhang des Installationsprogramms (erzeugt tools\build-installer.cmd)
+src/Setup/payload/
+
+# Werkzeuge
+.vs/
+.idea/
