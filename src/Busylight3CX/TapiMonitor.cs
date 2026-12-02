@@ -38,10 +38,6 @@ internal static class Tapi
 
     public delegate void LineCallback(uint device, uint message, IntPtr instance, IntPtr p1, IntPtr p2, IntPtr p3);
 
-    [DllImport("tapi32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
-    private static extern int lineInitialize(out IntPtr hLineApp, IntPtr hInstance, LineCallback callback,
-        string appName, out uint numDevices);
-
     [DllImport("tapi32.dll", SetLastError = true)]
     private static extern int lineGetDevCaps(IntPtr hLineApp, uint deviceId, uint apiVersion, uint extVersion,
         IntPtr deviceCaps);
@@ -150,7 +146,6 @@ internal static class Tapi
         private IntPtr _hApp = IntPtr.Zero;
         private IntPtr _hLine = IntPtr.Zero;
         private IntPtr _hLineOwner = IntPtr.Zero;
-        private LineCallback? _callback; // must stay alive
         private readonly Dictionary<IntPtr, uint> _states = new();
         private readonly HashSet<IntPtr> _seen = new();
         private readonly ConcurrentQueue<string> _notifications = new();
@@ -213,7 +208,6 @@ internal static class Tapi
             LineName = "";
             LastDetail = "";
 
-            _callback = null;
             uint apiVersion = ApiVersion22;
             int rc;
             (rc, uint devices) = InitializeEx(InitOptionUseEvent | InitOptionCallHubTracking, ref apiVersion);
