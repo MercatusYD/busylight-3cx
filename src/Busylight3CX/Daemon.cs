@@ -20,6 +20,7 @@ internal sealed class Daemon : IDisposable
     private int _tonePlaysLeft;
     private DateTime _toneUntilUtc = DateTime.MinValue;
     private DateTime _toneNextUtc = DateTime.MinValue;
+    private DateTime _toneStartedUtc = DateTime.MinValue;
     private const int FadeStepMs = 60;
     private Action<Action> _toUi = action => action();
 
@@ -147,25 +148,30 @@ internal sealed class Daemon : IDisposable
                 // Klingelton bei eingehendem Anruf. Der Ton sitzt im Rahmen selbst, und jeder
                 // weitere Farbrahmen würde ihn abbrechen - deshalb genau EIN Rahmen mit Farbe und
                 // Melodie, danach bleibt das Licht bis zum Ende der Melodie unberührt.
-                if (name == "klingelt" && !Dnd && _config.RingTone > 0)
+                if (name == "klingelt" && !Dnd && _config.RingtoneEnabled)
                 {
                     DateTime now = DateTime.UtcNow;
                     if (!_toneActive)
                     {
                         _toneActive = true;
-                        _tonePlaysLeft = Math.Clamp(_config.RingPlays, 1, 5);
+                        _toneStartedUtc = now;
+                        _tonePlaysLeft = Math.Clamp(_config.RingPlays, 0, 99);
                         _toneNextUtc = DateTime.MinValue;
                     }
-                    if (_tonePlaysLeft > 0 && now >= _toneNextUtc)
+                    bool unbegrenzt = _config.RingPlays == 0;
+                    bool inZeit = (now - _toneStartedUtc).TotalSeconds <
+                                  Math.Clamp(_config.RingMaxSeconds, 10, 3600);
+                    if (inZeit && (unbegrenzt || _tonePlaysLeft > 0) && now >= _toneNextUtc)
                     {
-                        _tonePlaysLeft--;
+                        if (!unbegrenzt)
+                            _tonePlaysLeft--;
                         int onTime = Math.Clamp(_config.RingOnTime, 0, 255);
                         int volume = Math.Clamp(_config.RingVolume, 0, 7);
                         _light.PlayTone(colour, _config.RingTone, volume, onTime);
                         _toneUntilUtc = now.AddMilliseconds(onTime * 100);
                         _toneNextUtc = _toneUntilUtc.AddSeconds(Math.Clamp(_config.RingPauseSeconds, 1, 60));
-                        Log($"Klingelton {_config.RingTone} (Lautstärke {volume}, {onTime / 10.0:0.0}s) - " +
-                            $"{Math.Clamp(_config.RingPlays, 1, 5) - _tonePlaysLeft}. von {Math.Clamp(_config.RingPlays, 1, 5)}.");
+                        Log($"Klingelton {_config.RingTone} (Lautstärke {volume}, {onTime / 10.0:0.0}s)" +
+                            (unbegrenzt ? " - so lange es klingelt." : $" - {Math.Clamp(_config.RingPlays, 0, 99) - _tonePlaysLeft}. von {_config.RingPlays}."));
                     }
                     if (DateTime.UtcNow < _toneUntilUtc)
                     {
@@ -257,11 +263,36 @@ internal sealed class Daemon : IDisposable
         string blink = pulse > 0
             ? $" | Faden: {pulse / 1000.0:0.0}s"
             : on > 0 ? $" | Blinken: {on / 1000.0:0.0}s/{off / 1000.0:0.0}s" : "";
+        string ton = _config.RingtoneEnabled
+            ? $"an (Ton {_config.RingTone}, Stufe {_config.RingVolume})"
+            : "aus";
         return $"Zustand: {name} | Farbe: rgb({colour.R},{colour.G},{colour.B}){blink} | DND: {(Dnd ? "an" : "aus")} | " +
+               $"Klingelton: {ton} | " +
                $"TAPI: {TapiStatus} | TSP-Zählung: aktiv={counts.Active} halten={counts.OnHold} | Licht: {light}";
     }
 
     public void ToggleDnd() => SetDnd(!Dnd);
+
+    /// <summary>Ist der Klingelton eingeschaltet?</summary>
+    public bool RingtoneOn => _config.RingtoneEnabled;
+
+    /// <summary>Schaltet den Klingelton ein oder aus und merkt sich das in der Konfiguration.</summary>
+    public void SetRingtone(bool on)
+    {
+        _config.RingMuted = !on;
+        _config.Save();
+        if (!on && _toneActive)
+        {
+            // Nicht vergessen: Ein laufender Ton muss sofort verstummen.
+            _toneActive = false;
+            _tonePlaysLeft = 0;
+            _light.SilenceTone();
+        }
+        Log($"Klingelton {(on ? "eingeschaltet" : "ausgeschaltet")}.");
+        _toUi(() => StatusChanged?.Invoke(StateName));
+    }
+
+    public void ToggleRingtone() => SetRingtone(!RingtoneOn);
 
     public void SetDnd(bool value)
     {
@@ -290,6 +321,15 @@ internal sealed class Daemon : IDisposable
                 return StatusLine();
             case "dnd toggle":
                 ToggleDnd();
+                return StatusLine();
+            case "ringtone on":
+                SetRingtone(true);
+                return StatusLine();
+            case "ringtone off":
+                SetRingtone(false);
+                return StatusLine();
+            case "ringtone toggle":
+                ToggleRingtone();
                 return StatusLine();
             case "quit":
                 _cts.Cancel();

@@ -24,7 +24,7 @@ internal static class Program
 {
     private const string ProductName = "Busylight 3CX";
     private const string Publisher = "Mercatus Finanz";
-    private const string Version = "1.0.0";
+    private const string Version = "1.1.0";
     private const string RunValueName = "Busylight3CX";
     private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string UninstallKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Busylight3CX";
@@ -33,6 +33,25 @@ internal static class Program
 
     /// <summary>Namensbestandteile der abzulösenden Fremdsoftware.</summary>
     private static readonly string[] VendorPatterns = ["kuando", "busylight", "plenom"];
+
+    /// <summary>Prozessnamen der alten Software - laufende Programme blockieren jede Entfernung.</summary>
+    private static readonly string[] VendorProcessNames =
+    [
+        "Busylight_3CX_TAPI", "kuandoHUB", "kuandoHUB_x64", "BusyLight4OfficeIM", "BusyLight4OfficeIMExe",
+        "BusylightTrayIcon", "KuandoBox", "PlenomBusylight",
+    ];
+
+    /// <summary>Ordner, die die alte Software hinterlässt (unter Programme, ProgramData und im Profil).</summary>
+    private static readonly string[] VendorFolderNames =
+    [
+        "Busylight for 3CX TAPI", "kuandoHUB", "Kuando Busylight", "Busylight UC", "Busylight4Office",
+        "Plenom", "Plenom Busylight",
+    ];
+
+    private static readonly RegistryView[] Views = [RegistryView.Registry64, RegistryView.Registry32];
+
+    /// <summary>Hinweise, die im Protokoll als WARN erscheinen (kein Abbruch der Installation).</summary>
+    private static readonly List<string> _warnings = [];
 
     private static bool _quiet;
     private static List<string> _report = [];
@@ -185,67 +204,382 @@ internal static class Program
         Console.WriteLine(stopped == 0 ? "    Es lief keine Instanz." : $"    {stopped} Instanz(en) beendet.");
     }
 
-    /// <summary>Sucht installierte Kuando-/Plenom-Pakete und entfernt sie still.</summary>
-    private static void RemoveVendorSoftware()
+    /// <summary>Liste der Windows-Zweige, in denen Software stehen kann: alle Benutzer,
+    /// das angemeldete Konto und jedes geladene Benutzerprofil.</summary>
+    private static IEnumerable<(RegistryHive Hive, string Prefix, string Label)> RegistryBranches()
     {
-        List<(string Name, string UninstallString)> found = FindVendorProducts();
-        if (found.Count == 0)
+        yield return (RegistryHive.LocalMachine, "", "für alle Benutzer");
+        yield return (RegistryHive.CurrentUser, "", "angemeldetes Konto");
+        string[] sids;
+        try
         {
-            Console.WriteLine("    Nichts gefunden — die alte Software ist schon weg.");
-            return;
+            sids = Registry.Users.GetSubKeyNames();
         }
-
-        foreach ((string name, string uninstallString) in found)
+        catch
         {
-            Console.WriteLine($"    gefunden: {name}");
-            Match guid = Regex.Match(uninstallString, @"\{[0-9A-Fa-f\-]{36}\}");
-            if (!guid.Success)
-            {
-                Console.WriteLine("      Kein MSI-Paket — bitte von Hand entfernen.");
-                continue;
-            }
-
-            var info = new ProcessStartInfo("msiexec.exe", $"/X{guid.Value} /qn /norestart")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using Process process = Process.Start(info)!;
-            process.WaitForExit(600_000);
-            Console.WriteLine(process.ExitCode == 0
-                ? "      entfernt."
-                : $"      msiexec meldete Code {process.ExitCode} — bitte prüfen.");
+            sids = [];
+        }
+        foreach (string sid in sids)
+        {
+            if (!sid.StartsWith("S-1-5-21", StringComparison.Ordinal))
+                continue; // nur echte Benutzerkonten
+            yield return (RegistryHive.Users, sid + @"\", "anderes Benutzerkonto");
         }
     }
 
-    private static List<(string, string)> FindVendorProducts()
+    private static RegistryKey? OpenUninstall(RegistryHive hive, RegistryView view, string prefix)
     {
-        List<(string, string)> result = [];
-        RegistryView[] views = [RegistryView.Registry64, RegistryView.Registry32];
-        foreach (RegistryView view in views)
+        try
         {
-            foreach (bool machine in (bool[])[true, false])
+            return RegistryKey.OpenBaseKey(hive, view)
+                .OpenSubKey(prefix + @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Entfernt die alte Kuando-/Plenom-Software gründlich. Wichtig: Das Programm läuft erhöht
+    /// und damit womöglich unter einem anderen Konto als dem, das die alte Software installiert
+    /// hat - deshalb werden ALLE geladenen Benutzerzweige durchsucht und am Ende wird
+    /// nachgeprüft. Erst wenn danach nichts mehr da ist, gilt der Schritt als erledigt.
+    /// </summary>
+    private static void RemoveVendorSoftware()
+    {
+        StopVendorProcesses();
+        int removed = RemoveVendorMsiPackages();
+        RemoveVendorAutostart();
+        RemoveVendorServices();
+        RemoveVendorServiceProviders();
+        int rests = RemoveVendorFolders();
+
+        List<string> remaining = FindVendorProducts();
+        Console.WriteLine($"    Ergebnis: {removed} Paket(e) entfernt, {rests} Ordnerrest(e) beseitigt.");
+        if (remaining.Count > 0)
+        {
+            foreach (string name in remaining)
+                Console.WriteLine("    ACHTUNG, noch vorhanden: " + name);
+            Warn($"{remaining.Count} alte(s) Paket(e) blieben übrig: {string.Join(", ", remaining)}");
+        }
+    }
+
+    /// <summary>Beendet laufende Programme der alten Software - sie blockieren jede Entfernung.</summary>
+    private static void StopVendorProcesses()
+    {
+        int stopped = 0;
+        foreach (string name in VendorProcessNames)
+        {
+            foreach (Process process in Process.GetProcessesByName(name))
             {
-                RegistryHive hive = machine ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
-                using RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using RegistryKey? uninstall = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+                try
+                {
+                    process.Kill();
+                    process.WaitForExit(5000);
+                    stopped++;
+                }
+                catch
+                {
+                    // Läuft unter einem anderen Konto oder ist schon weg - nicht schlimm.
+                }
+            }
+        }
+        if (stopped > 0)
+            Console.WriteLine($"    {stopped} laufende(s) Programm(e) der Altsoftware beendet.");
+    }
+
+    /// <summary>Entfernt die MSI-Pakete der Altsoftware. Liefert die Anzahl der bestätigten Entfernungen.</summary>
+    private static int RemoveVendorMsiPackages()
+    {
+        int removed = 0;
+        foreach ((RegistryHive hive, string prefix, string label) in RegistryBranches())
+        {
+            foreach (RegistryView view in Views)
+            {
+                using RegistryKey? uninstall = OpenUninstall(hive, view, prefix);
                 if (uninstall is null)
                     continue;
                 foreach (string sub in uninstall.GetSubKeyNames())
                 {
                     using RegistryKey? entry = uninstall.OpenSubKey(sub);
                     string? display = entry?.GetValue("DisplayName") as string;
-                    string? command = (entry?.GetValue("UninstallString") ?? entry?.GetValue("QuietUninstallString")) as string;
+                    string? command = (entry?.GetValue("UninstallString") ??
+                                       entry?.GetValue("QuietUninstallString")) as string;
                     if (display is null || command is null)
                         continue;
                     if (display.Contains(ProductName, StringComparison.OrdinalIgnoreCase))
                         continue; // unser eigener Eintrag
-                    if (VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
-                        result.Add((display, command));
+                    if (!VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    Console.WriteLine($"    gefunden: {display} ({label})");
+                    // Der Unterschlüssel ist bei MSI-Paketen die Produktkennung - auch dann,
+                    // wenn im UninstallString keine geschweifte Kennung steht.
+                    Match guid = Regex.Match(command, @"{[0-9A-Fa-f\-]{36}}");
+                    string? code = sub.StartsWith("{", StringComparison.Ordinal) && sub.EndsWith("}", StringComparison.Ordinal)
+                        ? sub
+                        : guid.Success ? guid.Value : null;
+                    if (code is null)
+                    {
+                        Console.WriteLine("      Kein MSI-Paket — bitte von Hand entfernen.");
+                        Warn($"{display} ist kein MSI-Paket und muss von Hand entfernt werden.");
+                        continue;
+                    }
+
+                    (bool ok, string note) = UninstallMsi(code);
+                    Console.WriteLine("      " + note);
+                    if (ok)
+                        removed++;
+                    else
+                        Warn($"{display}: {note}");
                 }
             }
         }
-        return result;
+        return removed;
+    }
+
+    /// <summary>Führt die MSI-Deinstallation aus und prüft die Rückmeldung (zweiter Versuch inklusive).</summary>
+    private static (bool Ok, string Note) UninstallMsi(string productCode)
+    {
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                var info = new ProcessStartInfo("msiexec.exe", $"/X{productCode} /qn /norestart")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using Process process = Process.Start(info)!;
+                if (!process.WaitForExit(600_000))
+                {
+                    process.Kill();
+                    return (false, "msiexec antwortet nicht — bitte von Hand entfernen.");
+                }
+                int code = process.ExitCode;
+                // 3010 = entfernt, Neustart empfohlen; 1605/1614 = war nicht (mehr) installiert
+                if (code is 0 or 3010)
+                    return (true, "entfernt.");
+                if (code is 1605 or 1614)
+                    return (true, "war bereits entfernt.");
+                if (attempt == 1)
+                {
+                    Console.WriteLine($"      msiexec-Code {code}, zweiter Versuch ...");
+                    Thread.Sleep(3000);
+                    continue;
+                }
+                return (false, $"msiexec-Code {code} — bitte von Hand entfernen.");
+            }
+            catch (Exception exc)
+            {
+                return (false, "msiexec nicht ausführbar: " + exc.Message);
+            }
+        }
+        return (false, "nicht entfernt.");
+    }
+
+    /// <summary>Entfernt Autostart-Einträge der Altsoftware in allen Zweigen.</summary>
+    private static void RemoveVendorAutostart()
+    {
+        int removed = 0;
+        foreach ((RegistryHive hive, string prefix, string label) in RegistryBranches())
+        {
+            foreach (RegistryView view in Views)
+            {
+                try
+                {
+                    using RegistryKey? run = RegistryKey.OpenBaseKey(hive, view)
+                        .OpenSubKey(prefix + RunKeyPath, writable: true);
+                    if (run is null)
+                        continue;
+                    foreach (string name in run.GetValueNames())
+                    {
+                        if (name.Equals(RunValueName, StringComparison.OrdinalIgnoreCase))
+                            continue; // unser eigener Eintrag
+                        string? value = run.GetValue(name) as string;
+                        if (value is null)
+                            continue;
+                        if (!VendorPatterns.Any(pattern =>
+                                name.Contains(pattern, StringComparison.OrdinalIgnoreCase) ||
+                                value.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                            continue;
+                        run.DeleteValue(name);
+                        removed++;
+                        Console.WriteLine($"      Autostart entfernt ({label}): {name}");
+                    }
+                }
+                catch
+                {
+                    // Zweig nicht lesbar - egal
+                }
+            }
+        }
+        if (removed > 0)
+            Console.WriteLine($"    {removed} Autostart-Eintrag/Einträge der Altsoftware entfernt.");
+    }
+
+    /// <summary>Sucht Dienste der Altsoftware in der Diensteliste und löscht sie.</summary>
+    private static void RemoveVendorServices()
+    {
+        foreach (RegistryView view in Views)
+        {
+            RegistryKey? services = null;
+            try
+            {
+                services = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view)
+                    .OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
+            }
+            catch
+            {
+                // nicht lesbar
+            }
+            if (services is null)
+                continue;
+            using (services)
+            {
+                foreach (string name in services.GetSubKeyNames())
+                {
+                    if (name.Equals(ProcessName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string imagePath = "";
+                    try
+                    {
+                        using RegistryKey? service = services.OpenSubKey(name);
+                        imagePath = service?.GetValue("ImagePath") as string ?? "";
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                    if (!VendorPatterns.Any(pattern =>
+                            name.Contains(pattern, StringComparison.OrdinalIgnoreCase) ||
+                            imagePath.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    Console.WriteLine($"    Dienst der Altsoftware gefunden: {name}");
+                    try
+                    {
+                        using Process sc = Process.Start(new ProcessStartInfo("sc.exe", $"stop \"{name}\"" )
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                        })!;
+                        sc.WaitForExit(30_000);
+                        using Process del = Process.Start(new ProcessStartInfo("sc.exe", $"delete \"{name}\"")
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                        })!;
+                        del.WaitForExit(30_000);
+                        Console.WriteLine("      Dienst entfernt.");
+                    }
+                    catch (Exception exc)
+                    {
+                        Console.WriteLine("      Dienst konnte nicht entfernt werden: " + exc.Message);
+                        Warn($"Dienst {name} blieb bestehen.");
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Entfernt TAPI-Treiber-Einträge der Altsoftware (z. B. Atapi.dll).</summary>
+    private static void RemoveVendorServiceProviders()
+    {
+        const string keyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Telephony\Service Providers";
+        string[] own = ["plenom", "kuando", "atapi"];
+        foreach (RegistryView view in Views)
+        {
+            try
+            {
+                using RegistryKey? providers = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view)
+                    .OpenSubKey(keyPath, writable: true);
+                if (providers is null)
+                    continue;
+                foreach (string name in providers.GetSubKeyNames().ToArray())
+                {
+                    using RegistryKey? provider = providers.OpenSubKey(name);
+                    if (provider is null)
+                        continue;
+                    string content = string.Join(" ",
+                        provider.GetValueNames().Select(v => provider.GetValue(v) as string ?? ""));
+                    if (!own.Any(pattern => name.Contains(pattern, StringComparison.OrdinalIgnoreCase) ||
+                                            content.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    Console.WriteLine($"    Alte TAPI-Anmeldung gefunden: {name}");
+                    providers.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+                    Console.WriteLine("      entfernt.");
+                }
+            }
+            catch (Exception exc)
+            {
+                Warn("Alte TAPI-Anmeldung nicht prüfbar: " + exc.Message);
+            }
+        }
+    }
+
+    /// <summary>Räumt liegen gebliebene Programmordner der Altsoftware weg.</summary>
+    private static int RemoveVendorFolders()
+    {
+        List<string> roots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        ];
+        int removed = 0;
+        foreach (string root in roots)
+        {
+            foreach (string name in VendorFolderNames)
+            {
+                string dir = Path.Combine(root, name);
+                if (!Directory.Exists(dir))
+                    continue;
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                    removed++;
+                    Console.WriteLine($"    Ordnerrest entfernt: {dir}");
+                }
+                catch (Exception exc)
+                {
+                    Console.WriteLine($"    Ordnerrest blieb liegen: {dir} ({exc.Message})");
+                    Warn($"Ordner {dir} blieb liegen.");
+                }
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>Sucht die Altsoftware - in allen Benutzerzweigen und in beiden Ansichten.</summary>
+    private static List<string> FindVendorProducts()
+    {
+        List<string> result = [];
+        foreach ((RegistryHive hive, string prefix, string label) in RegistryBranches())
+        {
+            foreach (RegistryView view in Views)
+            {
+                using RegistryKey? uninstall = OpenUninstall(hive, view, prefix);
+                if (uninstall is null)
+                    continue;
+                foreach (string sub in uninstall.GetSubKeyNames())
+                {
+                    using RegistryKey? entry = uninstall.OpenSubKey(sub);
+                    string? display = entry?.GetValue("DisplayName") as string;
+                    string? command = (entry?.GetValue("UninstallString") ??
+                                       entry?.GetValue("QuietUninstallString")) as string;
+                    if (display is null || command is null)
+                        continue;
+                    if (display.Contains(ProductName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        result.Add($"{display} ({label})");
+                }
+            }
+        }
+        return result.Distinct().ToList();
     }
 
     private static void VerifyTapiDriver()
@@ -368,10 +702,21 @@ internal static class Program
     private static void Step(string title, Action action)
     {
         Console.WriteLine("→ " + title);
+        int warningsBefore = _warnings.Count;
         try
         {
             action();
-            _report.Add("OK   " + title);
+            // "OK" darf nur dastehen, wenn der Schritt wirklich erledigt ist: Wurde unterwegs
+            // etwas als unvollständig gemeldet, erscheint der Schritt im Protokoll als WARN.
+            if (_warnings.Count > warningsBefore)
+            {
+                foreach (string warning in _warnings.Skip(warningsBefore))
+                    _report.Add("WARN " + title + ": " + warning);
+            }
+            else
+            {
+                _report.Add("OK   " + title);
+            }
         }
         catch (Exception exc)
         {
@@ -379,6 +724,14 @@ internal static class Program
             _report.Add("FEHL " + title + ": " + exc.Message);
             throw;
         }
+    }
+
+    /// <summary>Etwas ist nicht vollständig gelungen: im Protokoll als WARN sichtbar, ohne die
+    /// Installation abzubrechen.</summary>
+    private static void Warn(string message)
+    {
+        Console.WriteLine("    HINWEIS: " + message);
+        _warnings.Add(message);
     }
 
     private static bool Confirm(string question)

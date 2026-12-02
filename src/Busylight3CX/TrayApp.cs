@@ -43,6 +43,7 @@ internal sealed class TrayApp : IDisposable
     private const int CmdDnd = 2;
     private const int CmdConfig = 3;
     private const int CmdLog = 4;
+    private const int CmdRingtone = 6;
     private const int CmdQuit = 5;
 
     private readonly Daemon _daemon;
@@ -227,6 +228,8 @@ internal sealed class TrayApp : IDisposable
             AppendMenu(menu, MfString, CmdStatus, "Status anzeigen");
             AppendMenu(menu, MfSeparator, 0, null);
             AppendMenu(menu, MfString, CmdDnd, _daemon.Dnd ? "Nicht stören aus" : "Nicht stören an");
+            AppendMenu(menu, MfString, CmdRingtone,
+                _daemon.RingtoneOn ? "Klingelton ausschalten" : "Klingelton einschalten");
             AppendMenu(menu, MfString, CmdConfig, "Konfiguration öffnen");
             AppendMenu(menu, MfString, CmdLog, "Protokoll öffnen");
             AppendMenu(menu, MfSeparator, 0, null);
@@ -255,6 +258,9 @@ internal sealed class TrayApp : IDisposable
                 break;
             case CmdDnd:
                 _daemon.ToggleDnd();
+                break;
+            case CmdRingtone:
+                _daemon.ToggleRingtone();
                 break;
             case CmdConfig:
                 OpenPath(Config.FilePath);

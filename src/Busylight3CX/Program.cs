@@ -41,6 +41,8 @@ internal static class Program
                     return Forward(args.Length > 1 ? $"dnd {args[1]}" : "dnd toggle");
                 case "--quit":
                     return Forward("quit");
+                case "--ringtone":
+                    return Forward(args.Length > 1 ? $"ringtone {args[1]}" : "ringtone toggle");
                 case "--install-autostart":
                     return InstallAutostart();
                 case "--uninstall-autostart":
@@ -487,7 +489,9 @@ internal static class Program
 
             Ohne Argumente       Dienst starten (Tray-Symbol, DND-Hotkey)
             --status             aktuellen Zustand abfragen
-            --dnd on|off|toggle  Nicht-stören schalten
+            --dnd on|off|toggle  Nicht-stoeren schalten
+            --ringtone on|off|toggle
+                                 Klingelton schalten
             --quit               Dienst beenden
             --light R,G,B [Sek]  Licht direkt testen (ohne Telefonie)
             --ring TON [Stufe] [Sek] [Anzahl] [Ein-Zeit]

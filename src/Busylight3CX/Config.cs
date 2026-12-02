@@ -9,8 +9,8 @@ internal sealed class ColourConfig
 {
     public int[] Idle { get; set; } = [0, 0, 0];
 
-    /// <summary>Eingehender Anruf - gelb wie früher bei kuando.</summary>
-    public int[] Ringing { get; set; } = [255, 255, 0];
+    /// <summary>Eingehender Anruf - blau, genau wie es die alte kuando-Software zeigte.</summary>
+    public int[] Ringing { get; set; } = [0, 0, 255];
 
     /// <summary>Gespräch - sattes Rot.</summary>
     public int[] Talking { get; set; } = [255, 0, 0];
@@ -53,11 +53,27 @@ internal sealed class Config
     /// </summary>
     public int RingOnTime { get; set; } = 100;
 
-    /// <summary>Wie oft die Melodie je Anruf erklingt (1 = genau einmal).</summary>
-    public int RingPlays { get; set; } = 1;
+    /// <summary>
+    /// Wie oft die Melodie je Anruf erklingt: 0 = solange es klingelt (höchstens bis
+    /// <see cref="RingMaxSeconds"/>), sonst genau so viele Male.
+    /// </summary>
+    public int RingPlays { get; set; } = 0;
 
     /// <summary>Pause zwischen zwei Melodien in Sekunden.</summary>
     public int RingPauseSeconds { get; set; } = 3;
+
+    /// <summary>
+    /// Notbremse: Nach so vielen Sekunden Klingeln verstummt der Ton von selbst (das Licht
+    /// kündet weiter). Schützt davor, dass ein hängender Anruf dauerhaft läutet.
+    /// </summary>
+    public int RingMaxSeconds { get; set; } = 180;
+
+    /// <summary>Klingelton über das Tray-Menü abgeschaltet; bleibt beim nächsten Start aus.</summary>
+    public bool RingMuted { get; set; }
+
+    /// <summary>Ist der Klingelton eingeschaltet?</summary>
+    [JsonIgnore]
+    public bool RingtoneEnabled => !RingMuted && RingTone > 0;
 
     public ColourConfig Colours { get; set; } = new();
 

@@ -13,7 +13,7 @@ Multi-Line-TAPI-Schnittstelle und schaltet danach das Kuando-Licht:
 | frei | **aus** |
 | im Gespräch | rot (ruhig) |
 | wählt / Wählton | rot, **sanft fadend** |
-| klingelt (eingehender Anruf) | gelb, **sanft fadend**, dazu **Klingelton** |
+| klingelt (eingehender Anruf) | **blau**, sanft fadend, dazu **Klingelton** |
 | Halten | amber |
 | Nicht stören (DND) | rot (ruhig) |
 
@@ -34,8 +34,16 @@ kuando-Software als Vorgabe spielte. Lautstärke und Dauer stehen in der Konfigu
 | `ringTone` | Ton Nr. 1–10 (1 OpenOffice, 2 Quiet, 3 Funky, 4 Fairy Tale, **5 Kuando Train**, 6 Telephone Nordic, 7 Telephone Original, 8 Telephone Pick Me Up, 9/10 IM); `0` = kein Ton | `5` |
 | `ringVolume` | Lautstärke 0–7 — Stufe 1 ist am Arbeitsplatz angenehm leise | `1` |
 | `ringOnTime` | Ein-Zeit in Zehntelsekunden: so lange läuft die Melodie durch (`100` = 10 s). Ohne Ein-Zeit startet das Gerät den Ton ständig neu und man hört nur den ersten Ton | `100` |
-| `ringPlays` | Wie oft die Melodie je Anruf erklingt | `1` |
+| `ringPlays` | Wie oft die Melodie je Anruf erklingt: `0` = **so lange es klingelt**, sonst genau so viele Male | `0` |
 | `ringPauseSeconds` | Pause zwischen zwei Melodien | `3` |
+| `ringMaxSeconds` | Notbremse: nach so vielen Sekunden Klingeln verstummt der Ton von selbst (das Licht bleibt) | `180` |
+| `ringMuted` | Ton abgeschaltet (schaltet das Tray-Menü um) | `false` |
+
+**Ton an/aus im Tray-Menü:** Rechtsklick auf das Symbol unten rechts → „Klingelton ausschalten".
+Die Einstellung bleibt gespeichert. Ebenso per Kommandozeile: `Busylight3CX.exe --ringtone off`.
+
+Der Ton verstummt in jedem Fall, sobald der Anruf angenommen wird, das Klingeln endet oder
+Nicht stören eingeschaltet wird — und spätestens über die Notbremse `ringMaxSeconds`.
 
 Der Ton sitzt im selben Befehl wie die Farbe, deshalb schreibt der Dienst während der Melodie
 nichts ins Licht — jeder weitere Farbbefehl würde den Ton abbrechen. Wird der Anruf
@@ -78,6 +86,7 @@ Busylight3CX.exe --dnd on|off|toggle  Nicht stören schalten
 Busylight3CX.exe --light 255,0,0 5    Licht direkt testen (ohne Telefonie, 5 Sekunden)
 Busylight3CX.exe --ring kuandotrain 1 8 1 100   Klingelton probehören (leise, ohne Anruf)
 Busylight3CX.exe --ring-alle 1        alle neun Töne der Reihe nach
+Busylight3CX.exe --ringtone on|off    Klingelton schalten (merkt sich das)
 Busylight3CX.exe --quit               Dienst beenden
 Busylight3CX.exe --install-autostart  Autostart einrichten
 Busylight3CX.exe --uninstall-autostart
@@ -98,13 +107,15 @@ Beim ersten Start entsteht `%APPDATA%\Busylight3CX\config.json`:
   "ringTone": 5,
   "ringVolume": 1,
   "ringOnTime": 100,
-  "ringPlays": 1,
+  "ringPlays": 0,
   "ringPauseSeconds": 3,
+  "ringMaxSeconds": 180,
+  "ringMuted": false,
   "vendorId": 10171,
   "productId": 15311,
   "colours": {
     "idle": [0, 0, 0],
-    "ringing": [255, 255, 0],
+    "ringing": [0, 0, 255],
     "talking": [255, 0, 0],
     "hold": [255, 150, 0],
     "dialing": [255, 0, 0],
