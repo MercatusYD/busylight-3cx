@@ -145,7 +145,14 @@ Busylight3CX-Setup.exe /uninstall    entfernen
 ```
 
 Das Programm prüft beim Einrichten, ob der 3CX-TAPI-Treiber vorhanden ist, und weist
-sonst darauf hin — ohne ihn kann die Anrufsignalisierung nicht funktionieren.
+sonst darauf hin — ohne ihn kann die Anrufsignalisierung nicht funktionieren. Ein
+Protokoll jedes Durchlaufs steht unter `C:\ProgramData\Busylight 3CX\setup.log`.
+
+**Zum späteren Entfernen** die Setup-Datei aufbewahren: Der Eintrag in der Windows-
+Softwareliste verweist auf den Ort, von dem aus installiert wurde. Alternativ genügt es,
+den Ordner `Programme\Busylight3CX` zu löschen und den Autostart-Eintrag unter
+`HKLM\Software\Microsoft\Windows\CurrentVersion\Run` zu entfernen. Einstellungen und
+Protokoll bleiben unter `%APPDATA%\Busylight3CX` liegen.
 
 ## Herkunft des Geräteprotokolls
 
