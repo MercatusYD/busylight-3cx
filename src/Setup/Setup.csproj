@@ -19,8 +19,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Wird von tools\build-installer.cmd erzeugt: die gepackte Anwendung als Anhang. -->
-    <EmbeddedResource Include="payload\Busylight3CX.exe.gz" Condition="Exists('payload\Busylight3CX.exe.gz')" />
+    <!-- Wird von tools\build-installer.cmd erzeugt: die gepackte Anwendung als Anhang.
+         Fester Name, damit beim Verkleinern (PublishTrimmed) keine Reflexion noetig ist. -->
+    <EmbeddedResource Include="payload\Busylight3CX.exe.gz" LogicalName="Busylight3CX.payload.gz"
+                      Condition="Exists('payload\Busylight3CX.exe.gz')" />
   </ItemGroup>
 
 </Project>

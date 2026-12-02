@@ -35,9 +35,12 @@ powershell -NoProfile -Command ^
   "Write-Host ('      ' + [math]::Round((Get-Item $out).Length / 1MB, 1) + ' MB')" || goto :fehler
 
 echo [3/3] Installationsprogramm bauen ...
+rem PublishTrimmed: Der Installer braucht von der .NET-Laufzeit nur einen Bruchteil -
+rem ungenutzte Teile werden entfernt (rund 20 MB weniger).
 "%SDK%" publish "src\Setup" -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
-  -p:IncludeNativeLibrariesForSelfExtract=true -v q --nologo || goto :fehler
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=true -p:TrimMode=partial ^
+  -v q --nologo || goto :fehler
 
 echo.
 echo Fertig: src\Setup\bin\Release\net8.0-windows\win-x64\publish\Busylight3CX-Setup.exe

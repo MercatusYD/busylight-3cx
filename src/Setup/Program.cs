@@ -269,11 +269,10 @@ internal static class Program
         Directory.CreateDirectory(installDir);
         string target = Path.Combine(installDir, ProcessName + ".exe");
 
+        const string resource = "Busylight3CX.payload.gz";
         System.Reflection.Assembly assembly = System.Reflection.Assembly.GetExecutingAssembly();
-        string? resource = assembly.GetManifestResourceNames()
-            .FirstOrDefault(name => name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase));
-        if (resource is null)
-            throw new InvalidOperationException("Die Programmmdatei fehlt in diesem Installationsprogramm.");
+        if (assembly.GetManifestResourceStream(resource) is null)
+            throw new InvalidOperationException("Die Programmdatei fehlt in diesem Installationsprogramm.");
 
         // Erst entpacken, dann ersetzen: So bleibt bei einem Abbruch die alte Fassung heil.
         string temporary = target + ".neu";

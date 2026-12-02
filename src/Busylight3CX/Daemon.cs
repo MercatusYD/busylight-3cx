@@ -35,6 +35,13 @@ internal sealed class Daemon : IDisposable
 
     public event Action<string>? StatusChanged;
 
+    /// <summary>Wird ausgelöst, wenn beendet werden soll (Tray-Menü oder --quit).</summary>
+    public event Action? QuitRequested;
+
+    private readonly ManualResetEventSlim _quit = new(false);
+
+    public void WaitForQuit() => _quit.Wait();
+
     public void AttachUi(Action<Action> toUi) => _toUi = toUi;
 
     private void Log(string message)
@@ -242,7 +249,8 @@ internal sealed class Daemon : IDisposable
                 return StatusLine();
             case "quit":
                 _cts.Cancel();
-                _toUi(() => System.Windows.Forms.Application.Exit());
+                _quit.Set();
+                QuitRequested?.Invoke();
                 return "beende";
             default:
                 return "unbekannt: " + trimmed;

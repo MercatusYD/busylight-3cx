@@ -64,17 +64,15 @@ internal static class Program
         log.Write($"--- Start (Version {typeof(Program).Assembly.GetName().Version}) ---");
 
         using var daemon = new Daemon(config, log);
-        using var tray = new TrayApp(daemon, config);
-        daemon.AttachUi(action =>
+        using var tray = new TrayApp(daemon, config, message =>
         {
-            if (tray.IsHandleCreated)
-                tray.BeginInvoke(action);
-            else
-                action();
+            log.Write(message);
+            Console.WriteLine(message);
         });
+        daemon.AttachUi(tray.Post);
         daemon.Start();
 
-        Application.Run(tray);
+        tray.Run();
         return 0;
     }
 

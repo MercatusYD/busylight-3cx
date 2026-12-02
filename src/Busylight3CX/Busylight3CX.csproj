@@ -3,7 +3,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Kein WinForms: Tray-Symbol, Menue und Hotkey sind direkt ueber Windows-Aufrufe
+         umgesetzt (rund 30 MB Laufzeit weniger). -->
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Busylight3CX</AssemblyName>
