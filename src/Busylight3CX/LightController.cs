@@ -75,6 +75,45 @@ internal sealed class LightController : IDisposable
         }
     }
 
+    /// <summary>Schreibt einen fertigen Rahmen (z. B. mit Klingelton) direkt ans Gerät.</summary>
+    public void ApplyRaw(byte[] frame)
+    {
+        if (!EnsureOpen())
+            return;
+        try
+        {
+            Hid.Write(_handle!, frame);
+            _lastWriteUtc = DateTime.UtcNow;
+        }
+        catch (Exception exc)
+        {
+            _say($"Schreibfehler am Licht: {exc.Message}");
+            Close();
+        }
+    }
+
+    /// <summary>
+    /// Spielt einen Klingelton mit der angegebenen Farbe. Der Ton hängt am Rahmen selbst, es gibt
+    /// keinen eigenen Ton-Befehl. <paramref name="onTime"/> ist die Ein-Zeit in Zehntelsekunden -
+    /// sie lässt die Melodie durchlaufen (ohne sie hört man nur den ersten Ton).
+    /// </summary>
+    public void PlayTone((int R, int G, int B) colour, int tone, int volume, int onTime)
+    {
+        ApplyRaw(KuandoFrames.JumpWithTone(colour.R, colour.G, colour.B, tone, Math.Clamp(volume, 0, 7),
+            onTime: (byte)Math.Clamp(onTime, 0, 255)));
+        Current = colour;
+    }
+
+    /// <summary>Schaltet einen laufenden Ton sicher stumm: Ton aus, Farbe aus, Lebenszeichen.</summary>
+    public void SilenceTone()
+    {
+        ApplyRaw(KuandoFrames.JumpWithTone(0, 0, 0, 0, 0));
+        ApplyRaw(KuandoFrames.Jump(0, 0, 0));
+        Thread.Sleep(150);
+        ApplyRaw(KuandoFrames.KeepAlive(_config.KeepAliveTimeoutSeconds));
+        Current = (0, 0, 0);
+    }
+
     /// <summary>Kuando hält eine Farbe nur, wenn regelmäßig ein Keepalive kommt.</summary>
     public void KeepAliveIfDue()
     {

@@ -133,3 +133,34 @@ Zählwerte), `counter`, `probe`, `tapi`, `pipe`, `light`.
 * 3CX-Programm: Store-Version `20.0.1076` (V5.4, Januar 2026)
 * Plenom: `kuandoHUB 2.1.4`, `kuando Busylight for 3CX TAPI 1.0.11` (32 Bit, `Atapi.dll`)
 * .NET auf diesem Rechner: nur Laufzeit 8.0.34 — SDK wurde lokal nachinstalliert
+
+## Klingelton — was die alte Software wirklich machte (02.12.2026)
+
+Frage war, wie das melodische Klingeln von früher erzeugt wurde. Die Beweise lagen noch auf
+dem Rechner: Das Installationspaket der alten TAPI-Software stand unverändert in `%TEMP%`
+(eine Deinstallation räumt den Zwischenspeicher nicht auf), ihre Konfiguration in
+`HKCU\Software\Busylight`, und das Programm selbst ließ sich mit einem Zwischensprache-Leser
+(Mono.Cecil) zerlegen.
+
+| Befund | Ergebnis |
+| --- | --- |
+| Tondateien im Paket | **keine** — im ganzen Paket kein RIFF/WAVE-Block; alle Töne kommen aus dem Gerät |
+| Vorgabe-Lautstärke | 25 % (`ActualBusylightVolume`) |
+| Farbe beim Klingeln | blau (`Ringing`: Blue 100, Red 0, Green 0) |
+| Ton beim Klingeln | Eintrag `SoundClip`, Vorgabe **5** |
+| Klangauswahl des Programms | `BusylightSoundClip`: 1 OpenOffice, 2 Quiet, 3 Funky, 4 FairyTale, **5 KuandoTrain**, 6 TelephoneNordic, 7 TelephoneOriginal, 8 TelephonePickMeUp, 9/10 IM |
+| Weg des Anrufs | `TapiManager_LineRinging` → `Busylight.Ringing` → `Alert(Farbe, SoundClip, Lautstärke)` |
+| `BusyInCallSequence` (4/40/85/100/85/45/12) | **Helligkeitsverlauf des Lichts** (Faden), kein Ton |
+
+Der alte Klingelton war also **„Kuando Train"** (Klang Nr. 5, Gerätewert 21), dazu blaues Licht
+bei 25 % Tonlautstärke.
+
+**Der Stolperstein:** Der Ton sitzt im selben Rahmen wie die Farbe, und die Ein-Zeit
+(Feld `duty cycle on`, in Zehntelsekunden) entscheidet, ob die Melodie durchläuft. Mit
+Ein-Zeit 0 startet das Gerät den Klang sofort wieder neu — man hört dann nur den ersten Ton
+in Dauerschleife. Mit Ein-Zeit 100 (10 s) läuft die Melodie sauber durch. Am Gerät geprüft:
+Ein-Zeit 0 = „wiederholt nur den ersten Ton", Ein-Zeit 100 = volle Melodie.
+
+Der Dienst spielt den Ton deshalb als **einen** Rahmen (Farbe + Melodie) und schreibt während
+der Melodie nichts ins Licht — jeder weitere Farbbefehl würde ihn abbrechen. Beim Annehmen
+des Anrufs oder bei Nicht stören wird er sofort stummgeschaltet.

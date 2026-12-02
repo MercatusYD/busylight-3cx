@@ -16,6 +16,10 @@ internal sealed class Daemon : IDisposable
     private DateTime _stateSinceUtc = DateTime.UtcNow;
     private int _sleepMs = 250;
     private int _lastRingMode = int.MinValue;
+    private bool _toneActive;
+    private int _tonePlaysLeft;
+    private DateTime _toneUntilUtc = DateTime.MinValue;
+    private DateTime _toneNextUtc = DateTime.MinValue;
     private const int FadeStepMs = 60;
     private Action<Action> _toUi = action => action();
 
@@ -140,6 +144,46 @@ internal sealed class Daemon : IDisposable
                     _toUi(() => StatusChanged?.Invoke(name));
                 }
 
+                // Klingelton bei eingehendem Anruf. Der Ton sitzt im Rahmen selbst, und jeder
+                // weitere Farbrahmen würde ihn abbrechen - deshalb genau EIN Rahmen mit Farbe und
+                // Melodie, danach bleibt das Licht bis zum Ende der Melodie unberührt.
+                if (name == "klingelt" && !Dnd && _config.RingTone > 0)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if (!_toneActive)
+                    {
+                        _toneActive = true;
+                        _tonePlaysLeft = Math.Clamp(_config.RingPlays, 1, 5);
+                        _toneNextUtc = DateTime.MinValue;
+                    }
+                    if (_tonePlaysLeft > 0 && now >= _toneNextUtc)
+                    {
+                        _tonePlaysLeft--;
+                        int onTime = Math.Clamp(_config.RingOnTime, 0, 255);
+                        int volume = Math.Clamp(_config.RingVolume, 0, 7);
+                        _light.PlayTone(colour, _config.RingTone, volume, onTime);
+                        _toneUntilUtc = now.AddMilliseconds(onTime * 100);
+                        _toneNextUtc = _toneUntilUtc.AddSeconds(Math.Clamp(_config.RingPauseSeconds, 1, 60));
+                        Log($"Klingelton {_config.RingTone} (Lautstärke {volume}, {onTime / 10.0:0.0}s) - " +
+                            $"{Math.Clamp(_config.RingPlays, 1, 5) - _tonePlaysLeft}. von {Math.Clamp(_config.RingPlays, 1, 5)}.");
+                    }
+                    if (DateTime.UtcNow < _toneUntilUtc)
+                    {
+                        // Die Melodie läuft: Licht nicht anfassen, nur warten.
+                        _sleepMs = 100;
+                        _cts.Token.WaitHandle.WaitOne(_sleepMs);
+                        continue;
+                    }
+                }
+                else if (_toneActive)
+                {
+                    // Anruf angenommen/beendet oder Nicht-stören: sofort stumm schalten.
+                    _toneActive = false;
+                    _tonePlaysLeft = 0;
+                    _light.SilenceTone();
+                    Log("Klingelton beendet.");
+                }
+
                 // Effekt: Das Gerät kann weder dauerhaft blinken noch faden, deshalb macht der
                 // Dienst das selbst - entweder hartes An/Aus (Blinken) oder weiches Über-/Ausblenden
                 // (Faden), jeweils aus der Konfiguration je Zustand.
@@ -260,6 +304,11 @@ internal sealed class Daemon : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        if (_toneActive)
+        {
+            _toneActive = false;
+            _light.SilenceTone();
+        }
         _light.Dispose();
         _monitor.Dispose();
         _log.Write("Dienst beendet.");

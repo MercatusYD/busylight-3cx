@@ -47,6 +47,18 @@ internal static class Program
                     return UninstallAutostart();
                 case "--light":
                     return LightTest(args);
+                case "--ring":
+                    return RingTest(args, single: true);
+                case "--ring-test":
+                    return RingTest(args, single: false);
+                case "--ring-alle":
+                    return RingSequence(args);
+                case "--ring-reihe":
+                    return RingRange(args);
+                case "--melodie":
+                    return MelodyTest(args);
+                case "--reset":
+                    return ResetDevice();
             }
         }
 
@@ -137,6 +149,203 @@ internal static class Program
         Console.WriteLine(response);
         return 0;
     }
+
+    /// <summary>Setzt das Gerät zurück (beendet z. B. einen laufenden Klingelton).</summary>
+    private static int ResetDevice()
+    {
+        var light = new LightController(Config.Load(), Console.WriteLine);
+        if (!light.EnsureOpen())
+        {
+            Console.WriteLine("Licht nicht gefunden.");
+            return 1;
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            light.ApplyRaw(KuandoFrames.Reset());
+            Thread.Sleep(300);
+        }
+        light.ApplyRaw(KuandoFrames.Jump(0, 0, 0));
+        Console.WriteLine("Gerät zurückgesetzt, Licht aus.");
+        return 0;
+    }
+
+    /// <summary>Hörtest für den eingebauten Lautsprecher des Kuando-Lichts.</summary>
+    private static int RingTest(string[] args, bool single)
+    {
+        Config config = Config.Load();
+        var light = new LightController(config, Console.WriteLine);
+        if (!light.EnsureOpen())
+        {
+            Console.WriteLine("Licht nicht gefunden.");
+            return 1;
+        }
+
+        // Eine Reihe von Möglichkeiten durchspielen: Herstellerwerte (17-27) und kleine Indizes (0-8).
+        List<(string Name, int Tone)> tests = single
+            ? [(args.Length > 1 ? args[1] : "TelephoneOriginal", ParseTone(args.Length > 1 ? args[1] : "23"))]
+            : [
+                ("Index 17 (Zaehlung ueber Herstellerwert/8)", 17),
+                ("Index 23 (TelephoneOriginal)", 23),
+                ("Index 27 (Buzz)", 27),
+                ("Index 3 (kleine Zaehlung)", 3),
+                ("Index 8", 8),
+            ];
+        int volume = args.Length > 2 && int.TryParse(args[2], out int v) ? Math.Clamp(v, 0, 7) : 1;
+        // Der Ton darf ausklingen (Plenom-Toene sind mehrere Sekunden lang), aber nie
+        // länger als 15 Sekunden laufen.
+        int seconds = args.Length > 3 && int.TryParse(args[3], out int s) ? Math.Clamp(s, 1, 15) : 1;
+        // Höchstens 5 Auslösungen - danach ist garantiert Schluss.
+        int repeats = args.Length > 4 && int.TryParse(args[4], out int r) ? Math.Clamp(r, 1, 5) : 1;
+        // Ein-Zeit in Zehntelsekunden (0 = wie bisher, laesst die Melodie nicht durchlaufen)
+        int onTime = args.Length > 5 && int.TryParse(args[5], out int ot) ? Math.Clamp(ot, 0, 255) : 0;
+
+        foreach ((string name, int tone) in tests)
+        {
+            Console.WriteLine($"-- {name}: Klingelton {tone}, Lautstaerke {volume}, {seconds}s, {repeats}x, Ein-Zeit {onTime}");
+            light.Apply((0, 0, 0), force: true);
+            // Bewusst begrenzt: wenige Auslösungen mit sofortigem Stumm danach. Ein mehrfach
+            // ausgelöster Ton klingt länger/melodischer, darf aber nie zum Dauerlauf werden.
+            for (int round = 0; round < repeats; round++)
+            {
+                light.ApplyRaw(KuandoFrames.JumpWithTone(0, 0, 0, tone, volume, onTime: (byte)onTime));
+                Thread.Sleep(seconds * 1000);
+                StopTone(light);
+                Thread.Sleep(700);
+            }
+            Thread.Sleep(1200);
+        }
+        Console.WriteLine("Ende der Tonprobe. Bitte sagen, bei welchem Eintrag es geklungen hat.");
+        return 0;
+    }
+
+    /// <summary>
+    /// Spielt alle Klingeltöne der Reihe nach, jeden genau EINMAL, mit Pause dazwischen.
+    /// Gedacht zum leisen Durchhören am Arbeitsplatz (Standard: Lautstärke 1).
+    /// </summary>
+    private static int RingSequence(string[] args)
+    {
+        var light = new LightController(Config.Load(), Console.WriteLine);
+        if (!light.EnsureOpen())
+        {
+            Console.WriteLine("Licht nicht gefunden.");
+            return 1;
+        }
+
+        (string Name, int Tone)[] tones =
+        [
+            ("OpenOffice", 17),
+            ("Quiet", 18),
+            ("Funky", 19),
+            ("Fairy Tale", 20),
+            ("Kuando Train", 21),
+            ("Telephone Nordic", 22),
+            ("Telephone Original", 23),
+            ("Telephone Pick Me Up", 24),
+            ("Buzz", 27),
+        ];
+        int volume = args.Length > 1 && int.TryParse(args[1], out int v) ? Math.Clamp(v, 0, 7) : 1;
+        int seconds = args.Length > 2 && int.TryParse(args[2], out int s) ? Math.Clamp(s, 1, 3) : 1;
+        int pause = args.Length > 3 && int.TryParse(args[3], out int p) ? Math.Clamp(p, 1, 10) : 3;
+
+        Console.WriteLine($"{tones.Length} Klingeltoene, Lautstaerke {volume}, je {seconds}s, {pause}s Pause.");
+        light.Apply((0, 0, 0), force: true);
+        int number = 0;
+        foreach ((string name, int tone) in tones)
+        {
+            number++;
+            Console.WriteLine($"[{number}] {name}  (Tonwert {tone})");
+            light.ApplyRaw(KuandoFrames.JumpWithTone(0, 0, 0, tone, volume));
+            Thread.Sleep(seconds * 1000);
+            StopTone(light);
+            Thread.Sleep(pause * 1000);
+        }
+        Console.WriteLine("Alle durch. Bitte die Nummern nennen, die zu hoeren waren.");
+        return 0;
+    }
+
+    /// <summary>Spielt eine Tonfolge vor (mehrere Töne hintereinander, wie früher beim Klingeln).</summary>
+    private static int MelodyTest(string[] args)
+    {
+        var light = new LightController(Config.Load(), Console.WriteLine);
+        if (!light.EnsureOpen())
+        {
+            Console.WriteLine("Licht nicht gefunden.");
+            return 1;
+        }
+
+        int volume = args.Length > 1 && int.TryParse(args[1], out int v) ? Math.Clamp(v, 0, 7) : 2;
+        int[] tones = args.Length > 2
+            ? args[2].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => int.TryParse(part, out int t) ? Math.Clamp(t, 0, 31) : 0).ToArray()
+            : [22, 23, 24, 27];
+        int seconds = args.Length > 3 && int.TryParse(args[3], out int s) ? Math.Clamp(s, 1, 15) : 6;
+
+        Console.WriteLine($"Melodie aus {tones.Length} Toenen ({string.Join(", ", tones)}), Lautstaerke {volume}, max {seconds}s");
+        light.Apply((0, 0, 0), force: true);
+        light.ApplyRaw(KuandoFrames.Melody(tones, volume));
+        Thread.Sleep(seconds * 1000);
+        StopTone(light);
+        Console.WriteLine("Ende der Melodie.");
+        return 0;
+    }
+
+    /// <summary>Fährt einen Wertebereich durch (z. B. 0-15), um den richtigen Aufruf zu finden.</summary>
+    private static int RingRange(string[] args)
+    {
+        if (args.Length < 3 || !int.TryParse(args[1], out int from) || !int.TryParse(args[2], out int to))
+        {
+            Console.WriteLine("Aufruf: Busylight3CX --ring-reihe VON BIS [Lautstaerke 0-7] [Sekunden 1-3] [Pause 1-10]");
+            return 1;
+        }
+        from = Math.Clamp(from, 0, 31);
+        to = Math.Clamp(to, from, 31);
+        int volume = args.Length > 3 && int.TryParse(args[3], out int v) ? Math.Clamp(v, 0, 7) : 1;
+        int seconds = args.Length > 4 && int.TryParse(args[4], out int s) ? Math.Clamp(s, 1, 3) : 1;
+        int pause = args.Length > 5 && int.TryParse(args[5], out int q) ? Math.Clamp(q, 1, 10) : 3;
+
+        var light = new LightController(Config.Load(), Console.WriteLine);
+        if (!light.EnsureOpen())
+        {
+            Console.WriteLine("Licht nicht gefunden.");
+            return 1;
+        }
+
+        Console.WriteLine($"Werte {from}-{to}, Lautstaerke {volume}, je {seconds}s, {pause}s Pause.");
+        light.Apply((0, 0, 0), force: true);
+        for (int tone = from; tone <= to; tone++)
+        {
+            Console.WriteLine($"[{tone}]");
+            light.ApplyRaw(KuandoFrames.JumpWithTone(0, 0, 0, tone, volume));
+            Thread.Sleep(seconds * 1000);
+            StopTone(light);
+            Thread.Sleep(pause * 1000);
+        }
+        Console.WriteLine("Reihe durch.");
+        return 0;
+    }
+
+    /// <summary>Schaltet einen laufenden Ton sicher stumm: Ton aus, Farbe aus, Lebenszeichen.</summary>
+    private static void StopTone(LightController light)
+    {
+        light.ApplyRaw(KuandoFrames.JumpWithTone(0, 0, 0, 0, 0));
+        light.ApplyRaw(KuandoFrames.Jump(0, 0, 0));
+        Thread.Sleep(150);
+        light.ApplyRaw(KuandoFrames.KeepAlive(15));
+    }
+
+    private static int ParseTone(string value) => value.ToLowerInvariant() switch
+    {
+        "openoffice" => 17,
+        "quiet" => 18,
+        "funky" => 19,
+        "fairytale" => 20,
+        "kuandotrain" => 21,
+        "telephonenordic" => 22,
+        "telephoneoriginal" => 23,
+        "telephonepickmeup" => 24,
+        "buzz" => 27,
+        _ => int.TryParse(value, out int index) ? index : 23,
+    };
 
     private static int LightTest(string[] args)
     {
@@ -281,6 +490,10 @@ internal static class Program
             --dnd on|off|toggle  Nicht-stören schalten
             --quit               Dienst beenden
             --light R,G,B [Sek]  Licht direkt testen (ohne Telefonie)
+            --ring TON [Stufe] [Sek] [Anzahl] [Ein-Zeit]
+                                 Klingelton probehören, z. B. --ring kuandotrain 1 8 1 100
+            --ring-alle [Stufe]  alle neun Toene der Reihe nach
+            --reset              Geraet zuruecksetzen (beendet einen laufenden Ton)
             --install-autostart  Autostart beim Anmelden einrichten
             --uninstall-autostart
             """);

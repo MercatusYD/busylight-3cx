@@ -71,6 +71,47 @@ internal static class KuandoFrames
         return Payload(steps);
     }
 
+    /// <summary>
+    /// Rahmen mit einem Klingelton. Belegung: Bit 7 ist der Aktualisieren-Bit, die Klingelton-
+    /// Auswahl liegt in den oberen 4 Bit des unteren Bytes (Bit 3-6) bzw. reicht bei den
+    /// Herstellerwerten bis Bit 7; deshalb wird der Wert hier auf 5 Bit begrenzt (0-31).
+    /// </summary>
+    public static byte[] JumpWithTone(int red, int green, int blue, int tone, int volume, byte repeat = 0,
+        byte onTime = 0)
+    {
+        var steps = new ulong[7];
+        // onTime = Ein-Zeit in Zehntelsekunden. Ohne sie startet das Geraet den Klang sofort
+        // wieder neu und man hoert nur den ersten Ton statt der ganzen Melodie.
+        steps[0] = Step(opcode: 1, repeat: repeat, red: Scale(red), green: Scale(green), blue: Scale(blue),
+            on: onTime, update: 1, ringtone: (byte)(tone & 0x1F), volume: (byte)(volume & 0x07));
+        return Payload(steps);
+    }
+
+    /// <summary>
+    /// Tonfolge: Das Gerät spielt seine Schritte der Reihe nach ab. Mehrere Schritte mit
+    /// verschiedenen Tönen ergeben dadurch eine Melodie (so hat die kuando-Software das
+    /// Klingeln erzeugt - daher melodisch und länger als ein einzelner Ton).
+    /// </summary>
+    public static byte[] Melody(int[] tones, int volume)
+    {
+        var steps = new ulong[7];
+        for (int i = 0; i < 7; i++)
+        {
+            int tone = i < tones.Length ? tones[i] : 0;
+            steps[i] = Step(opcode: 1, repeat: 0, update: 1, ringtone: (byte)(tone & 0x1F),
+                volume: (byte)(volume & 0x07));
+        }
+        return Payload(steps);
+    }
+
+    /// <summary>Rücksetzen: beendet einen laufenden Ton und setzt das Gerät zurück.</summary>
+    public static byte[] Reset()
+    {
+        var steps = new ulong[7];
+        steps[0] = Step(opcode: 2);
+        return Payload(steps);
+    }
+
     public static byte[] KeepAlive(int seconds)
     {
         var steps = new ulong[7];

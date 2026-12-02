@@ -13,7 +13,7 @@ Multi-Line-TAPI-Schnittstelle und schaltet danach das Kuando-Licht:
 | frei | **aus** |
 | im Gespräch | rot (ruhig) |
 | wählt / Wählton | rot, **sanft fadend** |
-| klingelt (eingehender Anruf) | gelb, **sanft fadend** |
+| klingelt (eingehender Anruf) | gelb, **sanft fadend**, dazu **Klingelton** |
 | Halten | amber |
 | Nicht stören (DND) | rot (ruhig) |
 
@@ -22,6 +22,31 @@ nur eine feste Farbe (Helligkeit 0–100 %), das Gerät kennt weder Blinken noch
 Für ein weiches Faden schreibt der Dienst die Farbe in kleinen Schritten über- und wieder
 ab (Standard: 2,4 s pro Durchlauf, alle 60 ms ein Schritt). Genau so hat es auch die
 kuando-Software gemacht — die Zeiten stehen in der Konfiguration unter `pulse`.
+
+## Klingelton
+
+Das Kuando-Licht hat einen kleinen Lautsprecher. Bei einem eingehenden Anruf erklingt einmal
+die Melodie **„Kuando Train"** — Ton Nr. 5 der Herstellerauswahl, also derselbe, den die alte
+kuando-Software als Vorgabe spielte. Lautstärke und Dauer stehen in der Konfiguration:
+
+| Eintrag | Bedeutung | Standard |
+| --- | --- | --- |
+| `ringTone` | Ton Nr. 1–10 (1 OpenOffice, 2 Quiet, 3 Funky, 4 Fairy Tale, **5 Kuando Train**, 6 Telephone Nordic, 7 Telephone Original, 8 Telephone Pick Me Up, 9/10 IM); `0` = kein Ton | `5` |
+| `ringVolume` | Lautstärke 0–7 — Stufe 1 ist am Arbeitsplatz angenehm leise | `1` |
+| `ringOnTime` | Ein-Zeit in Zehntelsekunden: so lange läuft die Melodie durch (`100` = 10 s). Ohne Ein-Zeit startet das Gerät den Ton ständig neu und man hört nur den ersten Ton | `100` |
+| `ringPlays` | Wie oft die Melodie je Anruf erklingt | `1` |
+| `ringPauseSeconds` | Pause zwischen zwei Melodien | `3` |
+
+Der Ton sitzt im selben Befehl wie die Farbe, deshalb schreibt der Dienst während der Melodie
+nichts ins Licht — jeder weitere Farbbefehl würde den Ton abbrechen. Wird der Anruf
+angenommen oder Nicht stören eingeschaltet, verstummt er sofort.
+
+Zum Probehören ohne Telefonat:
+
+```
+Busylight3CX.exe --ring kuandotrain 1 8 1 100   Kuando Train, Stufe 1, Ein-Zeit 10 s
+Busylight3CX.exe --ring-alle 1                  alle neun Töne der Reihe nach, je 1 s
+```
 
 Farben sind in der Konfigurationsdatei einstellbar. Das Licht wird über USB/HID direkt
 angesteuert; Kuando braucht alle 10 Sekunden ein Lebenszeichen ("Keepalive"), deshalb
@@ -51,6 +76,8 @@ mit der TAPI-Zeile übereinstimmen). Die Nebenstellenliste steht in
 Busylight3CX.exe --status             aktuellen Zustand anzeigen
 Busylight3CX.exe --dnd on|off|toggle  Nicht stören schalten
 Busylight3CX.exe --light 255,0,0 5    Licht direkt testen (ohne Telefonie, 5 Sekunden)
+Busylight3CX.exe --ring kuandotrain 1 8 1 100   Klingelton probehören (leise, ohne Anruf)
+Busylight3CX.exe --ring-alle 1        alle neun Töne der Reihe nach
 Busylight3CX.exe --quit               Dienst beenden
 Busylight3CX.exe --install-autostart  Autostart einrichten
 Busylight3CX.exe --uninstall-autostart
@@ -68,6 +95,11 @@ Beim ersten Start entsteht `%APPDATA%\Busylight3CX\config.json`:
   "keepAliveSeconds": 10,
   "keepAliveTimeoutSeconds": 15,
   "hotkey": "Ctrl+Alt+D",
+  "ringTone": 5,
+  "ringVolume": 1,
+  "ringOnTime": 100,
+  "ringPlays": 1,
+  "ringPauseSeconds": 3,
   "vendorId": 10171,
   "productId": 15311,
   "colours": {

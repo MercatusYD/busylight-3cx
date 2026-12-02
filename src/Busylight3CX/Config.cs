@@ -35,6 +35,30 @@ internal sealed class Config
     public int VendorId { get; set; } = 0x27BB;
     public int ProductId { get; set; } = 0x3BCF;
     public bool WriteLog { get; set; } = true;
+
+    /// <summary>
+    /// Klingelton bei eingehendem Anruf (Nummer der Herstellerauswahl):
+    /// 1 OpenOffice, 2 Quiet, 3 Funky, 4 Fairy Tale, 5 Kuando Train, 6 Telephone Nordic,
+    /// 7 Telephone Original, 8 Telephone Pick Me Up, 9/10 IM. 5 war die Vorgabe der alten
+    /// kuando-Software - dieser Ton klingt wieder wie früher. 0 = kein Ton.
+    /// </summary>
+    public int RingTone { get; set; } = 5;
+
+    /// <summary>Lautstärke des Klingeltons (0-7). Stufe 1 ist am Arbeitsplatz angenehm leise.</summary>
+    public int RingVolume { get; set; } = 1;
+
+    /// <summary>
+    /// Ein-Zeit in Zehntelsekunden: so lange läuft die Melodie durch (100 = 10 s).
+    /// Ohne Ein-Zeit startet das Gerät den Ton sofort neu und man hört nur den ersten Ton.
+    /// </summary>
+    public int RingOnTime { get; set; } = 100;
+
+    /// <summary>Wie oft die Melodie je Anruf erklingt (1 = genau einmal).</summary>
+    public int RingPlays { get; set; } = 1;
+
+    /// <summary>Pause zwischen zwei Melodien in Sekunden.</summary>
+    public int RingPauseSeconds { get; set; } = 3;
+
     public ColourConfig Colours { get; set; } = new();
 
     /// <summary>
