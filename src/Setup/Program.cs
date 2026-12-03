@@ -24,7 +24,7 @@ internal static class Program
 {
     private const string ProductName = "Busylight 3CX";
     private const string Publisher = "Mercatus Finanz";
-    private const string Version = "1.1.0";
+    private const string Version = "1.1.1";
     private const string RunValueName = "Busylight3CX";
     private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string UninstallKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Busylight3CX";
@@ -54,37 +54,49 @@ internal static class Program
     private static readonly List<string> _warnings = [];
 
     private static bool _quiet;
-    private static List<string> _report = [];
 
     private static int Main(string[] args)
     {
         _quiet = args.Any(a => a.Equals("/quiet", StringComparison.OrdinalIgnoreCase) ||
                               a.Equals("/q", StringComparison.OrdinalIgnoreCase));
         bool uninstall = args.Any(a => a.Equals("/uninstall", StringComparison.OrdinalIgnoreCase));
+        bool check = args.Any(a => a.Equals("/pruefen", StringComparison.OrdinalIgnoreCase) ||
+                                   a.Equals("/check", StringComparison.OrdinalIgnoreCase));
 
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
-        Console.WriteLine($"{ProductName} {Version} — {(uninstall ? "Deinstallation" : "Installation")}");
-        Console.WriteLine();
-
-        if (!IsElevated())
-        {
-            Console.WriteLine("Dieses Programm braucht erweiterte Rechte. Bitte mit „Als Administrator ausführen“ starten.");
-            return 1;
-        }
-
+        int result = 1;
         try
         {
-            return uninstall ? Uninstall() : Install();
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            string vorhaben = check ? "Prüflauf" : uninstall ? "Deinstallation" : "Installation";
+            Console.WriteLine($"{ProductName} {Version} — {vorhaben}");
+            Console.WriteLine();
+
+            // Sofort ins Protokoll schreiben und jeden Schritt einzeln nachtragen: Bricht das
+            // Programm mittendrin ab, sieht man im Protokoll wenigstens, wie weit es kam.
+            LogLine($"--- {DateTime.Now:yyyy-MM-dd HH:mm:ss} --- {Version} {vorhaben}");
+            AppDomain.CurrentDomain.UnhandledException += (_, ereignis) =>
+                LogLine("ABSTURZ: " + (ereignis.ExceptionObject as Exception)?.ToString());
+
+            if (!IsElevated())
+            {
+                Console.WriteLine("Dieses Programm braucht erweiterte Rechte. Bitte mit „Als Administrator ausführen“ starten.");
+                LogLine("FEHL Keine erweiterten Rechte.");
+                return 1;
+            }
+
+            result = check ? CheckOnly() : uninstall ? Uninstall() : Install();
+            return result;
         }
         catch (Exception exc)
         {
             Console.WriteLine();
             Console.WriteLine("FEHLER: " + exc.Message);
+            LogLine("ABBRUCH: " + exc);
             return 1;
         }
         finally
         {
-            WriteLog();
+            LogLine("=== Ende (" + result + ") ===");
         }
     }
 
@@ -293,6 +305,7 @@ internal static class Program
     private static int RemoveVendorMsiPackages()
     {
         int removed = 0;
+        HashSet<string> gesehen = new(StringComparer.OrdinalIgnoreCase);
         foreach ((RegistryHive hive, string prefix, string label) in RegistryBranches())
         {
             foreach (RegistryView view in Views)
@@ -311,6 +324,9 @@ internal static class Program
                     if (display.Contains(ProductName, StringComparison.OrdinalIgnoreCase))
                         continue; // unser eigener Eintrag
                     if (!VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    // Derselbe Eintrag erscheint in der 64- und der 32-Bit-Ansicht - nur einmal behandeln.
+                    if (!gesehen.Add(sub + "|" + display))
                         continue;
 
                     Console.WriteLine($"    gefunden: {display} ({label})");
@@ -521,36 +537,74 @@ internal static class Program
     /// <summary>Räumt liegen gebliebene Programmordner der Altsoftware weg.</summary>
     private static int RemoveVendorFolders()
     {
+        int removed = 0;
+        foreach (string dir in VendorFolderPaths())
+        {
+            if (!Directory.Exists(dir))
+                continue;
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+                removed++;
+                Console.WriteLine($"    Ordnerrest entfernt: {dir}");
+            }
+            catch (Exception exc)
+            {
+                Console.WriteLine($"    Ordnerrest blieb liegen: {dir} ({exc.Message})");
+                Warn($"Ordner {dir} blieb liegen.");
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Alle Orte, an denen die Altsoftware Ordner hinterlässt. Wichtig: Das Setup läuft erhöht
+    /// womöglich unter einem anderen Konto - deshalb werden die Profilordner ALLER Benutzer
+    /// durchsucht, nicht nur der eigene.
+    /// </summary>
+    private static IEnumerable<string> VendorFolderPaths()
+    {
         List<string> roots =
         [
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         ];
-        int removed = 0;
-        foreach (string root in roots)
+
+        foreach (string profile in UserProfiles())
         {
-            foreach (string name in VendorFolderNames)
-            {
-                string dir = Path.Combine(root, name);
-                if (!Directory.Exists(dir))
-                    continue;
-                try
-                {
-                    Directory.Delete(dir, recursive: true);
-                    removed++;
-                    Console.WriteLine($"    Ordnerrest entfernt: {dir}");
-                }
-                catch (Exception exc)
-                {
-                    Console.WriteLine($"    Ordnerrest blieb liegen: {dir} ({exc.Message})");
-                    Warn($"Ordner {dir} blieb liegen.");
-                }
-            }
+            roots.Add(Path.Combine(profile, "AppData", "Roaming"));
+            roots.Add(Path.Combine(profile, "AppData", "Local", "Programs"));
         }
-        return removed;
+
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (string name in VendorFolderNames)
+                yield return Path.Combine(root, name);
+    }
+
+    /// <summary>Alle Benutzerprofilordner (C:\Users\...).</summary>
+    private static IEnumerable<string> UserProfiles()
+    {
+        string users = Path.Combine(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))!, "Users");
+        string[] found;
+        try
+        {
+            found = Directory.GetDirectories(users);
+        }
+        catch
+        {
+            found = [];
+        }
+        foreach (string dir in found)
+        {
+            string name = Path.GetFileName(dir);
+            if (name.Equals("Public", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("All Users", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Default User", StringComparison.OrdinalIgnoreCase))
+                continue;
+            yield return dir;
+        }
     }
 
     /// <summary>Sucht die Altsoftware - in allen Benutzerzweigen und in beiden Ansichten.</summary>
@@ -574,8 +628,11 @@ internal static class Program
                         continue;
                     if (display.Contains(ProductName, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
-                        result.Add($"{display} ({label})");
+                    if (!VendorPatterns.Any(pattern => display.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    if (result.Any(entry => entry.StartsWith(display + " (", StringComparison.OrdinalIgnoreCase)))
+                        continue; // nur einmal melden
+                    result.Add($"{display} ({label})");
                 }
             }
         }
@@ -711,19 +768,54 @@ internal static class Program
             if (_warnings.Count > warningsBefore)
             {
                 foreach (string warning in _warnings.Skip(warningsBefore))
-                    _report.Add("WARN " + title + ": " + warning);
+                    LogLine("WARN " + title + ": " + warning);
             }
             else
             {
-                _report.Add("OK   " + title);
+                LogLine("OK   " + title);
             }
         }
         catch (Exception exc)
         {
             Console.WriteLine("    FEHLER: " + exc.Message);
-            _report.Add("FEHL " + title + ": " + exc.Message);
+            LogLine("FEHL " + title + ": " + exc.Message);
             throw;
         }
+    }
+
+    /// <summary>Nur nachsehen, nichts ändern: zeigt, was an Altsoftware noch auf dem Rechner ist.</summary>
+    private static int CheckOnly()
+    {
+        Console.WriteLine("Prüfbericht — es wird nichts geändert.");
+        Console.WriteLine();
+
+        List<string> products = FindVendorProducts();
+        Console.WriteLine($"Altsoftware in der Softwareliste: {(products.Count == 0 ? "keine" : products.Count + " Eintrag/Einträge")}");
+        foreach (string product in products)
+            Console.WriteLine("  * " + product);
+
+        List<string> folders = VendorFolderPaths().Where(Directory.Exists).ToList();
+        Console.WriteLine();
+        Console.WriteLine($"Programmordner der Altsoftware: {(folders.Count == 0 ? "keine" : folders.Count.ToString())}");
+        foreach (string folder in folders)
+            Console.WriteLine("  * " + folder);
+
+        List<string> running = [];
+        foreach (string name in VendorProcessNames)
+            running.AddRange(Process.GetProcessesByName(name).Select(p => $"{name} (PID {p.Id})"));
+        Console.WriteLine();
+        Console.WriteLine($"Laufende Programme der Altsoftware: {(running.Count == 0 ? "keine" : running.Count.ToString())}");
+        foreach (string process in running)
+            Console.WriteLine("  * " + process);
+
+        Console.WriteLine();
+        string exe = Path.Combine(InstallDirectory(), ProcessName + ".exe");
+        Console.WriteLine("Eigene Installation: " + (File.Exists(exe)
+            ? $"{exe} ({new FileInfo(exe).Length / 1024 / 1024} MB)"
+            : "noch nicht installiert"));
+
+        LogLine($"PRUEFLAUF: {products.Count} Eintrag/Einträge, {folders.Count} Ordner, {running.Count} Prozess(e)");
+        return 0;
     }
 
     /// <summary>Etwas ist nicht vollständig gelungen: im Protokoll als WARN sichtbar, ohne die
@@ -751,16 +843,15 @@ internal static class Program
     private static string InstallDirectory() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ProcessName);
 
-    /// <summary>Protokoll nach ProgramData — dort ist es unabhängig vom Konto auffindbar.</summary>
-    private static void WriteLog()
+    /// <summary>Schreibt eine Zeile sofort ins Protokoll (ProgramData, kontounabhängig).</summary>
+    private static void LogLine(string line)
     {
         try
         {
             string dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ProductName);
             Directory.CreateDirectory(dir);
-            File.AppendAllLines(Path.Combine(dir, "setup.log"),
-                [$"--- {DateTime.Now:yyyy-MM-dd HH:mm:ss} ---", .. _report, ""]);
+            File.AppendAllText(Path.Combine(dir, "setup.log"), line + Environment.NewLine);
         }
         catch
         {
